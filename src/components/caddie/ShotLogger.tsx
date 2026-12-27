@@ -1,15 +1,19 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Drawer } from '../Drawer'
 import type { Club, Units } from '../../types'
 import type { Round, Shot, ShotSpot } from '../../types/round'
 import type { Action } from '../../state/reducer'
 import { formatDistance, unitLabel } from '../../lib/calculations/units'
 import { openShot, shotDistance, shotsOnHole } from '../../lib/rounds/shots'
+import type { LngLat } from '../../lib/geo/geodesic'
 import { newId } from '../../lib/id'
 import { shortName } from '../../lib/caddie/chat'
 
 /** For stamping a shot when you tap (not during render). */
 const stamp = () => new Date().toISOString()
+
+/** A position this soon after the tap still counts as where you hit from. */
+const CATCH_UP_MS = 20_000
 
 interface Props {
   round: Round
@@ -20,6 +24,10 @@ interface Props {
   spot: ShotSpot | null
   /** The caddie's club for this shot, offered as the one-tap button. */
   pickId: string | null
+  /** Where the caddie's club is aimed, kept with the shot so your misses can be measured. */
+  pickAim: LngLat | null
+  /** GPS is on, so a position should turn up even if there isn't one this second. */
+  gpsComing: boolean
   /** You're standing on the green of this hole. */
   onGreen: boolean
   /** You're close to the green (chipping range), where a shot might be holed or finish on the green. */
@@ -33,9 +41,28 @@ interface Props {
  * One tap per shot: stand over the ball, tap the club. Where you're standing is where
  * the shot is hit from, and where the last shot on this hole finished.
  */
-export function ShotLogger({ round, hole, bag, units, spot, pickId, onGreen, nearGreen, dispatch, scoreHole }: Props) {
+export function ShotLogger({ round, hole, bag, units, spot, pickId, pickAim, gpsComing, onGreen, nearGreen, dispatch, scoreHole }: Props) {
   const [choosing, setChoosing] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
+  // A shot logged before the GPS had woken up: gets its position when the first reading lands.
+  const [waiting, setWaiting] = useState<{ id: string; club: string } | null>(null)
+  const roundId = round.id
+  useEffect(() => {
+    if (!waiting) return
+    if (spot) {
+      dispatch({ type: 'placeShot', roundId, shotId: waiting.id, spot })
+      setFlash(`${waiting.club} logged, position added.`)
+      setWaiting(null)
+      return
+    }
+    const t = setTimeout(() => {
+      setFlash(`${waiting.club} logged, but the GPS didn't catch up, so no distance for it.`)
+      setWaiting(null)
+    }, CATCH_UP_MS)
+    return () => clearTimeout(t)
+    // dispatch is remade every render; the shot only needs placing once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, spot, roundId])
   const u = unitLabel(units)
   const clubs = bag.filter((c) => c.category !== 'putter')
   const pick = clubs.find((c) => c.id === pickId) ?? null
@@ -54,10 +81,19 @@ export function ShotLogger({ round, hole, bag, units, spot, pickId, onGreen, nea
       to: null,
       toBy: null,
       result: 'ok',
+      ...(club.id === pickId && pickAim ? { aim: pickAim } : {}),
     }
     dispatch({ type: 'logShot', roundId: round.id, shot })
     setChoosing(false)
-    setFlash(spot ? `Shot ${shots.length + 1} logged: ${club.name}.` : `${club.name} logged, but with no position, so no distance for it.`)
+    const catching = !spot && gpsComing
+    setWaiting(catching ? { id: shot.id, club: club.name } : null)
+    setFlash(
+      spot
+        ? `Shot ${shots.length + 1} logged: ${club.name}.`
+        : catching
+          ? `${club.name} logged. Hold still a second while the GPS catches up.`
+          : `${club.name} logged, but with no position, so no distance for it.`,
+    )
   }
 
   const markHere = () => {

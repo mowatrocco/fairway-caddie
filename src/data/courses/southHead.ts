@@ -1,4 +1,4 @@
-import type { Course, ScorecardHole } from '../../types/course'
+import type { Course, ScorecardHole, TeeCard } from '../../types/course'
 
 // Transcribed from the club's official scorecards (DotGolf 2026), photographed 11 Nov 2026.
 // Each row: [metres, par, stroke index] for holes 1–18.
@@ -73,3 +73,6 @@ export const southHead: Course = {
     },
   ],
 }
+
+/** The card for a set of tees (the first card if they're not on it). */
+export const teeOf = (id: string): TeeCard => southHead.tees.find((t) => t.id === id) ?? southHead.tees[0]

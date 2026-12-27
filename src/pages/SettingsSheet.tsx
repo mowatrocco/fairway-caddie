@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { AppData, Units } from '../types'
 import type { Action } from '../state/reducer'
 import { backupFileName, backupToJson, createBackup, readBackup, type RestoreResult } from '../lib/storage/backup'
+import { MAX_HANDICAP, MIN_HANDICAP } from '../lib/storage/schema'
 import { Sheet } from '../components/Sheet'
 import { shareOrDownload } from '../lib/storage/share'
 import { Choice, NumberField, TextField } from '../components/Fields'
@@ -31,6 +32,7 @@ export function SettingsSheet({ data, dispatch, onClose, lastSavedAt, persisted 
   const [backupMsg, setBackupMsg] = useState<string | null>(null)
   const [pending, setPending] = useState<RestoreResult | null>(null)
   const [restoredMsg, setRestoredMsg] = useState<string | null>(null)
+  const [badHandicap, setBadHandicap] = useState(false)
   const p = data.profile
 
   const doBackup = async () => {
@@ -50,15 +52,20 @@ export function SettingsSheet({ data, dispatch, onClose, lastSavedAt, persisted 
   return (
     <Sheet title="Settings" onClose={onClose}>
       <h3 className="group-title">Golfer</h3>
-      <TextField label="Name" name="profile-name" value={p.name} onChange={(name) => dispatch({ type: 'updateProfile', profile: { name } })} />
+      <TextField label="Name" name="profile-name" value={p.name} onChange={(name) => dispatch({ type: 'updateProfile', profile: { name: name.slice(0, 60) } })} />
       <div className="pair">
         <NumberField
           label="Handicap"
           name="handicap"
           unit=""
           value={p.handicap}
-          onChange={(handicap) => dispatch({ type: 'updateProfile', profile: { handicap } })}
-          hint="Optional"
+          decimals={1}
+          onChange={(handicap) => {
+            const ok = handicap === null || (handicap >= MIN_HANDICAP && handicap <= MAX_HANDICAP)
+            setBadHandicap(!ok)
+            if (ok) dispatch({ type: 'updateProfile', profile: { handicap } })
+          }}
+          hint={badHandicap ? `Has to be ${MAX_HANDICAP} or under, so that one wasn't saved.` : 'Optional'}
         />
       </div>
       <Choice
@@ -146,7 +153,7 @@ export function SettingsSheet({ data, dispatch, onClose, lastSavedAt, persisted 
       <CourseMapTools data={data} dispatch={dispatch} />
 
       <p className="credit">
-        Version 0.2 (Stage 2). Aerial imagery sourced from LINZ, CC BY 4.0.
+        Aerial imagery sourced from LINZ, CC BY 4.0.
       </p>
     </Sheet>
   )

@@ -103,7 +103,7 @@ export default function App() {
         )}
         {tab === 'round' && <RoundPage data={data} dispatch={dispatch} initialHole={roundHole} />}
         {tab === 'bag' && <BagPage bag={data.bag} units={data.profile.units} dispatch={dispatch} />}
-        {tab === 'stats' && <StatsPage data={data} />}
+        {tab === 'stats' && <StatsPage data={data} dispatch={dispatch} goToBag={() => go('bag')} />}
       </main>
 
       <nav className="tabbar" aria-label="Main">

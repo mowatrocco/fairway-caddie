@@ -581,7 +581,6 @@ try {
   await clickText('button', 'Finish round')
   await clickText('.confirm button', 'Finish round')
   await settle()
-  await clickText('.round-row', '')
   await page.waitForSelector('[data-testid="round-report"]')
   const report = (await page.$eval('[data-testid="round-report"]', (n) => n.innerText)).replace(/\n/g, ' ')
   const firstClub = adviceClub.replace(/ \(.*\)$/, '')

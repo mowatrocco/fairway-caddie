@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { starterData } from '../data/starterBag'
 import { loadAppData, quarantineInvalid, requestPersistence, saveAppData } from '../lib/storage/db'
 import type { AppData } from '../types'
@@ -28,6 +28,10 @@ export function useAppStore(): AppStore {
   const [loadProblem, setLoadProblem] = useState<string | null>(null)
   const [persisted, setPersisted] = useState<boolean | null>(null)
   const dirty = useRef(false)
+  /** The newest data not yet on the phone's storage. */
+  const unsaved = useRef<AppData | null>(null)
+  /** Set when your data couldn't be read at all, so the starter bag never overwrites it. */
+  const blocked = useRef(false)
 
   // Load once on start.
   useEffect(() => {
@@ -39,6 +43,13 @@ export function useAppStore(): AppStore {
         if (result.status === 'ok') {
           rawDispatch({ type: 'replace', data: result.data })
           setLastSavedAt(result.savedAt)
+        } else if (result.status === 'repaired') {
+          await quarantineInvalid()
+          rawDispatch({ type: 'replace', data: result.data })
+          setLoadProblem(
+            `Part of your saved data was damaged, so it was left out (${result.lost.join('; ') || 'small details'}). Everything else is here, and a copy of the original was kept.`,
+          )
+          dirty.current = true
         } else if (result.status === 'invalid') {
           await quarantineInvalid()
           setLoadProblem(
@@ -49,7 +60,9 @@ export function useAppStore(): AppStore {
           dirty.current = true // first launch: save the starter bag
         }
       } catch {
-        setLoadProblem("This browser couldn't open on-phone storage. Changes won't be kept. Try installing the app to your Home Screen.")
+        blocked.current = true
+        setSaveState('error')
+        setLoadProblem("The phone's storage didn't open, so your bag and rounds aren't showing. They haven't been touched. Close the app fully and open it again. Changes made now won't be kept.")
       }
       if (!cancelled) setReady(true)
       setPersisted(await requestPersistence())
@@ -59,22 +72,43 @@ export function useAppStore(): AppStore {
     }
   }, [])
 
-  // Auto-save shortly after every change.
+  // Auto-save shortly after every change, and straight away if the app is being hidden:
+  // on the course the phone often goes back in the pocket the moment you've tapped.
+  const flush = useCallback(async () => {
+    const next = unsaved.current
+    if (!next) return
+    unsaved.current = null
+    try {
+      setLastSavedAt(await saveAppData(next))
+      if (!unsaved.current) setSaveState('saved')
+    } catch {
+      unsaved.current ??= next
+      setSaveState('error')
+    }
+  }, [])
+
   useEffect(() => {
-    if (!ready || !dirty.current) return
+    if (!ready || blocked.current) return
+    if (dirty.current) {
+      dirty.current = false
+      unsaved.current = data
+    }
+    if (!unsaved.current) return
     setSaveState('saving')
-    const t = setTimeout(async () => {
-      try {
-        const at = await saveAppData(data)
-        dirty.current = false
-        setLastSavedAt(at)
-        setSaveState('saved')
-      } catch {
-        setSaveState('error')
-      }
-    }, SAVE_DELAY_MS)
+    const t = setTimeout(() => void flush(), SAVE_DELAY_MS)
     return () => clearTimeout(t)
-  }, [data, ready])
+  }, [data, ready, flush])
+
+  useEffect(() => {
+    // On hiding: save now. On coming back: retry anything that failed.
+    const onVis = () => void flush()
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('pagehide', onVis)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('pagehide', onVis)
+    }
+  }, [flush])
 
   const dispatch = (a: Action) => {
     dirty.current = true

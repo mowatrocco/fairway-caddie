@@ -1,3 +1,4 @@
+import { teeOf } from '../data/courses/southHead'
 import { describe, expect, it } from 'vitest'
 import { answer, findClub, parseQuestion, shortName, type ChatContext } from '../lib/caddie/chat'
 import { recommend, type CaddieInput } from '../lib/caddie/engine'
@@ -119,7 +120,7 @@ function ctxFor(targetM: number, hazards: CourseFeature[] = [], extra: Partial<C
     strategy: 'normal',
     ...extra,
   }
-  return { input, result: recommend(input), features: hazards, units: 'metres' }
+  return { input, result: recommend(input), features: hazards, units: 'metres', golf: { rounds: [], bag: BAG, features: hazards, units: 'metres', teeOf } }
 }
 const say = (text: string, ctx: ChatContext) => answer(parseQuestion(text, BAG), ctx).text
 

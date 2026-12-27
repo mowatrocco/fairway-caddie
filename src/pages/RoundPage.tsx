@@ -3,7 +3,7 @@ import type { AppData, Club, Profile } from '../types'
 import type { TeeCard, ScorecardHole } from '../types/course'
 import type { FairwayResult, HoleScore, Round, ShotResult } from '../types/round'
 import type { Action } from '../state/reducer'
-import { southHead } from '../data/courses/southHead'
+import { southHead, teeOf } from '../data/courses/southHead'
 import { backNine, frontNine } from '../lib/calculations/scorecard'
 import { formatDistance, unitLabel } from '../lib/calculations/units'
 import {
@@ -28,7 +28,6 @@ interface Props {
 }
 
 const course = southHead
-const teeOf = (id: string): TeeCard => course.tees.find((t) => t.id === id) ?? course.tees[0]
 const stamp = () => new Date().toISOString()
 
 function when(iso: string): string {
@@ -56,6 +55,7 @@ export function RoundPage({ data, dispatch, initialHole }: Props) {
       dispatch={dispatch}
       initialHole={round === live ? initialHole : null}
       onClose={viewing ? () => setViewingId(null) : null}
+      onFinished={() => setViewingId(round.id)}
     />
   )
 }
@@ -128,6 +128,7 @@ function RoundView({
   dispatch,
   initialHole,
   onClose,
+  onFinished,
 }: {
   round: Round
   profile: Profile
@@ -135,6 +136,8 @@ function RoundView({
   dispatch: (a: Action) => void
   initialHole: number | null
   onClose: (() => void) | null
+  /** Show the summary once the round is finished. */
+  onFinished: () => void
 }) {
   const tee = teeOf(round.teeId)
   const [hole, setHole] = useState(() => initialHole ?? nextHoleToScore(round))
@@ -266,6 +269,8 @@ function RoundView({
                 onClick={() => {
                   dispatch({ type: 'finishRound', roundId: round.id, at: stamp() })
                   setConfirm(null)
+                  onFinished()
+                  window.scrollTo(0, 0)
                 }}
               >
                 Finish round
@@ -321,10 +326,14 @@ function Summary({ totals: t }: { totals: ReturnType<typeof roundTotals> }) {
         </span>
       </p>
       <p className="quiet">
-        {t.puttHoles > 0 && `${t.putts} putts`}
-        {t.fairways.of > 0 && `${t.puttHoles > 0 ? ', ' : ''}fairways ${t.fairways.hit} of ${t.fairways.of}`}
-        {t.greens.of > 0 && `, greens ${t.greens.hit} of ${t.greens.of}`}
-        {t.penalties > 0 && `, ${t.penalties} penalty stroke${t.penalties === 1 ? '' : 's'}`}
+        {[
+          t.puttHoles > 0 && `${t.putts} putts`,
+          t.fairways.of > 0 && `fairways ${t.fairways.hit} of ${t.fairways.of}`,
+          t.greens.of > 0 && `greens ${t.greens.hit} of ${t.greens.of}`,
+          t.penalties > 0 && `${t.penalties} penalty stroke${t.penalties === 1 ? '' : 's'}`,
+        ]
+          .filter(Boolean)
+          .join(', ')}
       </p>
     </div>
   )

@@ -39,6 +39,8 @@ export interface ClubModel {
   carryM: number
   /** True when the club only has an unconfirmed distance, used here as carry. */
   carryAssumed: boolean
+  /** True when the bag's carry was longer than its total, so the total is used for both. */
+  carryCapped: boolean
   /** Roll as a share of carry. */
   rollShare: number
   rollKnown: boolean
@@ -61,9 +63,12 @@ export interface ClubModel {
 export function modelClub(club: Club): ClubModel | null {
   const basis = distanceBasis(club)
   if (!basis || basis.m <= 0) return null
-  const carry = basis.m
+  // A ball can't finish short of where it lands, bar a bit of spin. If your total is shorter
+  // than your carry, the carry is optimistic: play to where the ball actually finishes.
+  const carryCapped = club.totalM !== null && club.totalM < basis.m
+  const carry = carryCapped ? club.totalM! : basis.m
   const carryAssumed = basis.kind === 'unconfirmed'
-  const rollKnown = !carryAssumed && club.totalM !== null && club.totalM >= carry
+  const rollKnown = club.totalM !== null
   const rollShare = rollKnown ? (club.totalM! - carry) / carry : DEFAULT_ROLL_SHARE[club.category]
 
   const depthSd = Math.max(4, carry * DEPTH_SPREAD_SHARE[club.confidence])
@@ -82,6 +87,7 @@ export function modelClub(club: Club): ClubModel | null {
     club,
     carryM: carry,
     carryAssumed,
+    carryCapped,
     rollShare,
     rollKnown,
     depthSdM: depthSd,

@@ -44,7 +44,7 @@ import { NumberField } from '../components/Fields'
 import type { CourseFeature } from '../types/courseMap'
 import type { TrustLevel } from '../types/course'
 import type { Club } from '../types'
-import type { ShotSpot } from '../types/round'
+import type { Round, ShotSpot } from '../types/round'
 import type { Action } from '../state/reducer'
 import { ShotLogger } from '../components/caddie/ShotLogger'
 
@@ -70,6 +70,9 @@ const clockNow = () => Date.now()
 const ON_TEE_M = 25
 /** Within this of the green middle, offer to mark where your last shot finished. */
 const NEAR_GREEN_M = 50
+
+/** A round open longer than this was almost certainly forgotten. */
+const OLD_ROUND_MS = 12 * 60 * 60 * 1000
 
 function savedHole(): number {
   const n = Number(sessionStorage.getItem('caddieHole'))
@@ -129,7 +132,7 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
   const onTapMap = useCallback((p: LngLat) => setMeasure(p), [])
   const [plan, setPlan] = useState<{ aim: LngLat; zone: LngLat[] } | null>(null)
   // The caddie's club for this shot, offered as the one-tap button for logging it.
-  const [pickId, setPickId] = useState<string | null>(null)
+  const [pick, setPick] = useState<{ id: string; aim: LngLat } | null>(null)
   const [drawer, setDrawer] = useState<'lie' | 'wind' | 'flag' | null>(null)
 
   // Ground heights around this shot (you and the green), for slope.
@@ -176,7 +179,7 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
   const onGreen = dists !== null && !farAway && dists.frontM === null
   const hazards = position && middle && !farAway ? analyseHazards(features, position, middle) : []
   const boundaries = position && middle && !farAway ? analyseBoundaries(features, position, middle) : []
-  const suggestion = manualPos ? null : suggestHole(features, gps.fix, hole)
+  const suggestion = manualPos || (status.kind === 'fix' && status.stale) ? null : suggestHole(features, gps.fix, hole)
 
   const rfEntry = rangefinder[hole] ?? null
   const rfMovedM = rfEntry?.at && position ? distanceM(rfEntry.at, position) : 0
@@ -242,6 +245,7 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
           terrainVersion: terrain.version,
           clubs: data.bag,
           strategy,
+          rounds: data.rounds,
         }
       : null
 
@@ -349,7 +353,9 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
         bag={data.bag}
         units={units}
         spot={shotSpot}
-        pickId={adviceInput ? pickId : null}
+        pickId={adviceInput ? (pick?.id ?? null) : null}
+        pickAim={adviceInput ? (pick?.aim ?? null) : null}
+        gpsComing={status.kind === 'fix' || status.kind === 'waiting'}
         onGreen={onGreen}
         nearGreen={dists !== null && dists.middleM <= NEAR_GREEN_M}
         dispatch={dispatch}
@@ -367,6 +373,12 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
       Start a round to log shots and keep score
     </button>
   )
+
+  // Left open since another day: new shots would land in the wrong round.
+  const oldRound =
+    liveRound && gps.now - Date.parse(liveRound.startedAt) > OLD_ROUND_MS
+      ? new Date(liveRound.startedAt).toLocaleDateString('en-NZ', { weekday: 'long', day: 'numeric', month: 'short' })
+      : null
 
   const roundLine = liveRound
     ? (() => {
@@ -427,6 +439,11 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
           → While Using. Meanwhile, tap your spot on the Map view.
         </p>
       )}
+      {oldRound && (
+        <button className="suggest" data-testid="old-round" onClick={() => scoreHole(hole)}>
+          Your round from {oldRound} is still open. Tap to finish it before you start a new one
+        </button>
+      )}
       {suggestion && (
         <button className="suggest" onClick={() => setHole(suggestion)}>
           You look to be on the {ordinal(suggestion)} tee. Switch to hole {suggestion}
@@ -466,7 +483,7 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
             </p>
           )}
           {adviceInput && (position || rf !== null) && (
-            <Advice input={adviceInput} units={units} onStrategy={setStrategy} goToBag={goToBag} chat onSetLie={setLie} onSetWind={applyWind} onPick={setPickId} />
+            <Advice input={adviceInput} units={units} onStrategy={setStrategy} goToBag={goToBag} chat onSetLie={setLie} onSetWind={applyWind} onPick={setPick} />
           )}
           {!onGreen && conditions}
           {actions}
@@ -518,7 +535,7 @@ export function CaddiePage({ data, goToBag, openMap, scoreHole, dispatch }: Prop
           )}
           {dists && !farAway && !onGreen && <GreenNumbers d={dists} units={units} roughM={roughM} compact />}
           {adviceInput && position && !farAway && (
-            <Advice input={adviceInput} units={units} onStrategy={setStrategy} goToBag={goToBag} onPlan={setPlan} onPick={setPickId} table />
+            <Advice input={adviceInput} units={units} onStrategy={setStrategy} goToBag={goToBag} onPlan={setPlan} onPick={setPick} table />
           )}
           {!onGreen && !farAway && conditions}
           {actions}
@@ -654,6 +671,7 @@ interface AdviceInput {
   wind: ShotWind | null
   clubs: Club[]
   strategy: Strategy
+  rounds: Round[]
 }
 
 /** Runs the caddie engine (only when something it uses has changed) and shows the call. */
@@ -678,7 +696,7 @@ function Advice({
   chat?: boolean
   onSetLie?: (l: Lie) => void
   onSetWind?: (w: { dirs: WindDir[]; strength: WindStrength | null }) => void
-  onPick?: (clubId: string | null) => void
+  onPick?: (pick: { id: string; aim: LngLat } | null) => void
 }) {
   const { features, hole, green, middle, greenTrust, position, source, accuracyM, stale, rf, fromTee, lie, heightAt, terrainVersion, wind, clubs, strategy } = input
   const windKey = wind ? `${wind.head.toFixed(2)}|${wind.cross.toFixed(2)}|${wind.kmh}` : ''
@@ -705,10 +723,11 @@ function Advice({
         greenTrust,
         clubs,
         strategy,
+        units,
       }),
     // green and middle come from features and hole
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [features, hole, lng, lat, source, acc, stale, rf, fromTee, lieKey, heightAt, terrainVersion, windKey, clubs, strategy, greenTrust],
+    [features, hole, lng, lat, source, acc, stale, rf, fromTee, lieKey, heightAt, terrainVersion, windKey, clubs, strategy, greenTrust, units],
   )
   const result: CaddieResult = useMemo(() => recommend(engineInput), [engineInput])
   useEffect(() => {
@@ -716,10 +735,9 @@ function Advice({
     onPlan(result.kind === 'advice' ? { aim: result.primary.aim, zone: result.primary.zone } : null)
   }, [result, onPlan])
   useEffect(() => () => onPlan?.(null), [onPlan])
-  const pickId = result.kind === 'advice' ? result.primary.clubId : null
   useEffect(() => {
-    onPick?.(pickId)
-  }, [pickId, onPick])
+    onPick?.(result.kind === 'advice' ? { id: result.primary.clubId, aim: result.primary.aim } : null)
+  }, [result, onPick])
   useEffect(() => () => onPick?.(null), [onPick])
 
   const [open, setOpen] = useState(false)
@@ -747,6 +765,7 @@ function Advice({
               input={engineInput}
               result={result}
               features={features}
+              rounds={input.rounds}
               units={units}
               hole={hole}
               position={position}

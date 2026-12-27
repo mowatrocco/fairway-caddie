@@ -87,7 +87,7 @@ export function ClubEditor({ club, units, isNew, onSave, onDelete, onClose }: Pr
         <button
           className="btn btn-primary"
           disabled={check.errors.length > 0}
-          onClick={() => onSave({ ...draft, name: draft.name.trim() })}
+          onClick={() => onSave({ ...draft, name: draft.name.trim().slice(0, 60).trim(), notes: draft.notes.slice(0, 1000) })}
         >
           {isNew ? 'Add club' : 'Save club'}
         </button>

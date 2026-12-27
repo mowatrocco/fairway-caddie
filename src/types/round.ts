@@ -56,4 +56,6 @@ export interface Shot {
   /** How the finish was set: from where you hit your next shot, or marked by you. */
   toBy: 'next-shot' | 'marked' | null
   result: ShotResult
+  /** Where the caddie had you aiming, when you hit its pick. Missing otherwise. */
+  aim?: LngLat
 }

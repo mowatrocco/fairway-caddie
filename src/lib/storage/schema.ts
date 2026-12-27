@@ -25,9 +25,12 @@ export const clubSchema = z.object({
   partials: z.object({ hip: distance, nine: distance, tenThirty: distance }).optional(),
 })
 
+export const MIN_HANDICAP = -10
+export const MAX_HANDICAP = 54
+
 export const profileSchema = z.object({
   name: z.string().max(60),
-  handicap: z.number().min(-10).max(54).nullable(),
+  handicap: z.number().min(MIN_HANDICAP).max(MAX_HANDICAP).nullable(),
   homeCourse: z.string().max(100),
   usualTees: z.string().max(40),
   units: z.enum(['metres', 'yards']),
@@ -114,6 +117,7 @@ const shotSchema = z
     to: shotSpotSchema.nullable(),
     toBy: z.enum(['next-shot', 'marked']).nullable(),
     result: z.enum(['ok', 'penalty', 'mishit']),
+    aim: lngLat.optional(),
   })
   .refine((s) => (s.to === null) === (s.toBy === null), { message: 'A shot finish needs to say how it was set.' })
 
@@ -172,6 +176,110 @@ export function migrateAppData(raw: unknown, fromVersion: number): unknown {
     }
   }
   return data
+}
+
+export interface Salvaged {
+  data: AppData
+  /** What had to be left out or blanked, in plain words. */
+  lost: string[]
+}
+
+type Loose = Record<string, unknown>
+const isObj = (v: unknown): v is Loose => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Keep each field that passes its own check, and use the fallback for the rest. */
+function keepGoodFields(raw: Loose, shape: Record<string, z.ZodType>, fallback: Loose): { value: Loose; bad: string[] } {
+  const value: Loose = {}
+  const bad: string[] = []
+  for (const [k, schema] of Object.entries(shape)) {
+    const r = schema.safeParse(raw[k])
+    if (r.success) {
+      if (r.data !== undefined) value[k] = r.data
+    } else {
+      bad.push(k)
+      if (k in fallback) value[k] = fallback[k]
+    }
+  }
+  return { value, bad }
+}
+
+const CLUB_FALLBACK: Loose = {
+  category: 'iron', carryM: null, totalM: null, roughM: null, shape: 'unknown', missDirection: 'unknown', missDepth: 'unknown',
+  spreadLeftM: null, spreadRightM: null, confidence: 'unknown', source: 'estimate', notes: '',
+}
+
+/**
+ * Rescue saved data that fails its checks. One bad number must never cost you your
+ * rounds, so everything that's still good is kept and only the bad bits are dropped.
+ * Null when it isn't recognisable as this app's data at all.
+ */
+export function salvageAppData(raw: unknown): Salvaged | null {
+  if (!isObj(raw) || !Array.isArray(raw.bag)) return null
+  const lost: string[] = []
+
+  const profile = keepGoodFields(isObj(raw.profile) ? raw.profile : {}, profileSchema.shape, {
+    name: '', handicap: null, homeCourse: '', usualTees: '', units: 'metres',
+  })
+  if (profile.bad.length) lost.push(`settings reset: ${profile.bad.join(', ')}`)
+
+  const bag: unknown[] = []
+  const clubIds = new Set<string>()
+  for (const c of raw.bag) {
+    if (!isObj(c) || bag.length >= 30) {
+      lost.push('a club')
+      continue
+    }
+    const k = keepGoodFields(c, clubSchema.shape, CLUB_FALLBACK)
+    const ok = clubSchema.safeParse(k.value)
+    if (!ok.success || clubIds.has(ok.data.id)) {
+      lost.push('a club')
+      continue
+    }
+    clubIds.add(ok.data.id)
+    if (k.bad.length) lost.push(`${ok.data.name}: ${k.bad.join(', ')} cleared`)
+    bag.push(ok.data)
+  }
+
+  const count = (n: number, one: string) => {
+    if (n > 0) lost.push(`${n} ${one}${n === 1 ? '' : 's'}`)
+  }
+  let features = 0
+  const courseMaps: unknown[] = []
+  for (const m of Array.isArray(raw.courseMaps) ? raw.courseMaps : []) {
+    if (!isObj(m) || typeof m.courseId !== 'string' || !m.courseId || !Array.isArray(m.features)) continue
+    const good = m.features.filter((f) => featureSchema.safeParse(f).success)
+    features += m.features.length - good.length
+    courseMaps.push({ courseId: m.courseId, features: good, updatedAt: typeof m.updatedAt === 'string' ? m.updatedAt : new Date(0).toISOString() })
+  }
+  count(features, 'mapped feature')
+
+  let badShots = 0
+  let badRounds = 0
+  const rounds: unknown[] = []
+  for (const r of Array.isArray(raw.rounds) ? raw.rounds : []) {
+    if (!isObj(r)) {
+      badRounds++
+      continue
+    }
+    const all = Array.isArray(r.shots) ? r.shots : []
+    const seen = new Set<string>()
+    const shots = all.filter((s) => {
+      const ok = shotSchema.safeParse(s)
+      if (!ok.success || seen.has(ok.data.id)) return false
+      seen.add(ok.data.id)
+      return true
+    })
+    const fixed = roundSchema.safeParse({ ...r, shots })
+    if (fixed.success) {
+      badShots += all.length - shots.length
+      rounds.push(fixed.data)
+    } else badRounds++
+  }
+  count(badShots, 'logged shot')
+  count(badRounds, 'round')
+
+  const whole = appDataSchema.safeParse({ profile: profile.value, bag, courseMaps, rounds })
+  return whole.success ? { data: whole.data as AppData, lost } : null
 }
 
 export function parseAppData(value: unknown): AppData {

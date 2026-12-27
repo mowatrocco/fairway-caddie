@@ -2728,3 +2728,83 @@ html.mapper-open body {
 .drawer-body .field {
   margin-top: 4px;
 }
+
+/* ---------- Stats ---------- */
+
+.cell-note {
+  display: block;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.trend {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trend li {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 64px;
+  text-align: center;
+}
+
+.trend-plot {
+  position: relative;
+  display: block;
+}
+
+.trend-bar {
+  position: absolute;
+  left: 50%;
+  width: min(24px, 70%);
+  transform: translateX(-50%);
+  border-radius: 4px 4px 0 0;
+  background: var(--green-edge);
+}
+
+.trend-under {
+  border-radius: 0 0 4px 4px;
+}
+
+.trend-value {
+  position: absolute;
+  left: 0;
+  right: 0;
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-day {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--ink-2);
+}
+
+.bag-data {
+  margin-top: 28px;
+}
+
+.bag-data summary {
+  padding: 12px 0;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.fact-row {
+  display: contents;
+}
+
+.field + .report-grid {
+  margin-top: 16px;
+}

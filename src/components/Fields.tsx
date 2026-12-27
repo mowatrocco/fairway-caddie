@@ -50,12 +50,14 @@ interface NumberProps {
   onChange: (v: number | null) => void
   hint?: string
   name?: string
+  /** Decimal places to show (0 unless given). */
+  decimals?: number
 }
 
 /** Number box that allows blank (= unknown). Keeps what you type until you leave the box. */
-export function NumberField({ label, value, unit, onChange, hint, name }: NumberProps) {
+export function NumberField({ label, value, unit, onChange, hint, name, decimals = 0 }: NumberProps) {
   const id = useId()
-  const format = (v: number | null) => (v === null ? '' : String(Math.round(v)))
+  const format = (v: number | null) => (v === null ? '' : String(Number(v.toFixed(decimals))))
   const [text, setText] = useState(format(value))
   const [lastValue, setLastValue] = useState(value)
 

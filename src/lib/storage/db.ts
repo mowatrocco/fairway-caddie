@@ -1,6 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb'
 import type { AppData } from '../../types'
-import { appDataSchema, migrateAppData, SCHEMA_VERSION } from './schema'
+import { appDataSchema, migrateAppData, salvageAppData, SCHEMA_VERSION } from './schema'
 
 // Everything is kept on the phone in IndexedDB. Nothing is sent anywhere.
 
@@ -19,25 +19,45 @@ let dbPromise: Promise<IDBPDatabase> | null = null
 
 function db(): Promise<IDBPDatabase> {
   if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, DB_VERSION, {
+    const opening = openDB(DB_NAME, DB_VERSION, {
       upgrade(database) {
         if (!database.objectStoreNames.contains(STORE)) database.createObjectStore(STORE)
       },
+      // iPhones can drop the connection while the app is in the background.
+      terminated() {
+        if (dbPromise === opening) dbPromise = null
+      },
     })
+    dbPromise = opening
   }
   return dbPromise
+}
+
+/** Do something with storage; if the connection has gone, reconnect and try once more. */
+async function withDb<T>(run: (d: IDBPDatabase) => Promise<T>): Promise<T> {
+  try {
+    return await run(await db())
+  } catch {
+    dbPromise = null
+    return run(await db())
+  }
 }
 
 export type LoadResult =
   | { status: 'empty' }
   | { status: 'ok'; data: AppData; savedAt: string }
+  /** Some of it was damaged: the rest was kept. `lost` says what went. */
+  | { status: 'repaired'; data: AppData; savedAt: string; lost: string[] }
   | { status: 'invalid'; reason: string }
 
 export async function loadAppData(): Promise<LoadResult> {
-  const record = (await (await db()).get(STORE, KEY)) as StoredRecord | undefined
+  const record = (await withDb((d) => d.get(STORE, KEY))) as StoredRecord | undefined
   if (!record) return { status: 'empty' }
-  const parsed = appDataSchema.safeParse(migrateAppData(record.data, record.schemaVersion ?? 1))
+  const raw = migrateAppData(record.data, record.schemaVersion ?? 1)
+  const parsed = appDataSchema.safeParse(raw)
   if (!parsed.success) {
+    const saved = salvageAppData(raw)
+    if (saved) return { status: 'repaired', data: saved.data, savedAt: record.savedAt, lost: saved.lost }
     return { status: 'invalid', reason: parsed.error.issues[0]?.message ?? 'Saved data is not valid.' }
   }
   return { status: 'ok', data: parsed.data as AppData, savedAt: record.savedAt }
@@ -46,20 +66,18 @@ export async function loadAppData(): Promise<LoadResult> {
 export async function saveAppData(data: AppData): Promise<string> {
   const savedAt = new Date().toISOString()
   const record: StoredRecord = { schemaVersion: SCHEMA_VERSION, savedAt, data }
-  await (await db()).put(STORE, record, KEY)
+  await withDb((d) => d.put(STORE, record, KEY))
   return savedAt
 }
 
 /** Small device-only settings (like the map key). Not part of backups. */
 export async function getDeviceSetting(name: string): Promise<string | null> {
-  const v = await (await db()).get(STORE, `setting:${name}`)
+  const v = await withDb((d) => d.get(STORE, `setting:${name}`))
   return typeof v === 'string' ? v : null
 }
 
 export async function setDeviceSetting(name: string, value: string | null): Promise<void> {
-  const database = await db()
-  if (value === null) await database.delete(STORE, `setting:${name}`)
-  else await database.put(STORE, value, `setting:${name}`)
+  await withDb<unknown>((d) => (value === null ? d.delete(STORE, `setting:${name}`) : d.put(STORE, value, `setting:${name}`)))
 }
 
 /** Keep a copy of unreadable data before anything overwrites it. */

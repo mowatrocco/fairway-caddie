@@ -48,6 +48,20 @@ export function addShot(shots: Shot[], shot: Shot): Shot[] {
 }
 
 /**
+ * Fill in where a shot was hit from, when the GPS caught up just after you logged it.
+ * The shot before it finishes there too, as if the position had been there all along.
+ */
+export function placeShot(shots: Shot[], id: string, spot: ShotSpot): Shot[] {
+  const i = shots.findIndex((s) => s.id === id)
+  if (i === -1 || shots[i].from !== null) return shots
+  const out = [...shots]
+  out[i] = { ...out[i], from: spot }
+  const { prev } = neighbours(out, i)
+  if (prev !== -1 && out[prev].to === null && out[prev].result !== 'penalty') out[prev] = { ...out[prev], to: spot, toBy: 'next-shot' }
+  return out
+}
+
+/**
  * Remove a shot. If the shot before it took its finish from this one, it takes it
  * from the next shot instead, or goes back to having no finish.
  */

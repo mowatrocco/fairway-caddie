@@ -1,6 +1,7 @@
 import { adjustModel, lieNotes, PLAIN_LIE, type Lie, type Swing } from './lie'
 import { windModel, windNote, windPlaysFactor, type ShotWind } from './wind'
-import type { Club } from '../../types'
+import type { Club, Units } from '../../types'
+import { formatDistance, unitLabel } from '../calculations/units'
 import type { CourseFeature, FeatureKind } from '../../types/courseMap'
 import type { TrustLevel } from '../../types/course'
 import type { LngLat } from '../geo/geodesic'
@@ -54,6 +55,8 @@ export interface CaddieInput {
   swing?: Swing
   /** Ground height in metres at a point, or null where unknown. Without it the ground is treated as flat. */
   heightAt?: (p: LngLat) => number | null
+  /** Units for the wording. Metres if not given; the sums are always in metres. */
+  units?: Units
   /** Wind on this shot, from your wind buttons. None if not given. */
   wind?: ShotWind | null
 }
@@ -215,6 +218,8 @@ export function buildScene(input: CaddieInput, position: LngLat): Scene {
 export function recommend(input: CaddieInput): CaddieResult {
   const lie = input.lie ?? PLAIN_LIE
   const swing = input.swing ?? 'normal'
+  const units = input.units ?? 'metres'
+  const say = (m: number) => `${formatDistance(m, units)} ${unitLabel(units)}`
   const usable = input.clubs
     .flatMap((c) => [modelClub(c), ...partialModels(c)])
     .filter((m): m is ClubModel => m !== null)
@@ -257,8 +262,8 @@ export function recommend(input: CaddieInput): CaddieResult {
       shortestClub: shortest.club.name,
       shortestCarryM: shortest.carryM,
       reason: input.clubs.some((c) => c.partials && Object.values(c.partials).some((v) => v !== null))
-        ? `That's inside your shortest shot in the wedge chart (${shortest.club.name}, about ${Math.round(shortest.carryM)} m carry). Chip or pitch it, or add a shorter swing to your wedge chart in My Bag.`
-        : `That's inside your shortest full shot (${shortest.club.name}, about ${Math.round(shortest.carryM)} m carry). It needs a part swing: add your part-swing carries to the wedge chart in My Bag and the caddie can pick one.`,
+        ? `That's inside your shortest shot in the wedge chart (${shortest.club.name}, about ${say(shortest.carryM)} carry). Chip or pitch it, or add a shorter swing to your wedge chart in My Bag.`
+        : `That's inside your shortest full shot (${shortest.club.name}, about ${say(shortest.carryM)} carry). It needs a part swing: add your part-swing carries to the wedge chart in My Bag and the caddie can pick one.`,
     }
   }
 
@@ -313,8 +318,8 @@ export function recommend(input: CaddieInput): CaddieResult {
     let aimText: string
     if (c.aim.corner) aimText = 'Aim at the corner of the dog-leg'
     else if (Math.abs(offset) < 2.5) aimText = layup ? `Lay up straight at the ${pinWord}` : `Aim at the ${pinWord}`
-    else aimText = `Aim ${Math.round(Math.abs(offset))} m ${offset > 0 ? 'left' : 'right'} of the ${pinWord}`
-    if (layup) aimText += `, leaving about ${Math.round(c.sim.leaveM)} m`
+    else aimText = `Aim ${say(Math.abs(offset))} ${offset > 0 ? 'left' : 'right'} of the ${pinWord}`
+    if (layup) aimText += `, leaving about ${say(c.sim.leaveM)}`
     return {
       clubId: c.m.club.id,
       clubName: c.m.club.name,
@@ -354,12 +359,12 @@ export function recommend(input: CaddieInput): CaddieResult {
   const heightReason =
     heightDiffM !== null && Math.abs(heightDiffM) >= 2
       ? [
-          `The ${pinWord} is ${Math.round(Math.abs(heightDiffM))} m ${heightDiffM > 0 ? 'above' : 'below'} you, so it plays about ${Math.round(targetM + heightDiffM * PLAYS_LIKE_PER_M)} m${windK !== 1 ? ' before the wind' : ''}.`,
+          `The ${pinWord} is ${say(Math.abs(heightDiffM))} ${heightDiffM > 0 ? 'above' : 'below'} you, so it plays about ${say(targetM + heightDiffM * PLAYS_LIKE_PER_M)}${windK !== 1 ? ' before the wind' : ''}.`,
         ]
       : []
-  const windLine = windNote(input.wind ?? null, best.m.carryM)
+  const windLine = windNote(input.wind ?? null, best.m.carryM, say)
   const reasons = [
-    ...explain(best, naive, bestStraight, targetM, pinWord, alt),
+    ...explain(best, naive, bestStraight, targetM, pinWord, alt, say),
     ...heightReason,
     ...(windLine ? [windLine] : []),
     ...lieNotes(lie, swing),
@@ -367,7 +372,11 @@ export function recommend(input: CaddieInput): CaddieResult {
   const confidence = rateConfidence(input, best.m)
   const notes: string[] = []
   if (driverLeftOut) notes.push("Driver is left out because you're not on the tee.")
-  if (best.m.carryAssumed)
+  if (best.m.carryCapped)
+    notes.push(
+      `${best.m.club.name}'s total in My Bag is shorter than its carry, so the caddie is playing to the shorter number. Check the carry in My Bag.`,
+    )
+  else if (best.m.carryAssumed)
     notes.push(
       `${best.m.club.name}'s distance isn't marked as carry or total yet, so it's treated as carry. If it's really where the ball finishes, this could come up a few metres short.`,
     )
@@ -628,14 +637,13 @@ interface Cand {
   sim: SimResult
 }
 
-function explain(best: Cand, naive: Cand, bestStraight: Cand, targetM: number, pinWord: string, alt: Cand | null): string[] {
+function explain(best: Cand, naive: Cand, bestStraight: Cand, targetM: number, pinWord: string, alt: Cand | null, say: (m: number) => string): string[] {
   const r: string[] = []
   const total = expectedTotal(best.m)
-  const t = Math.round(targetM)
   r.push(
-    `${best.m.club.name} carries about ${Math.round(best.m.carryM)} m and should finish around ${Math.round(total)} m${
+    `${best.m.club.name} carries about ${say(best.m.carryM)} and should finish around ${say(total)}${
       best.m.rollKnown ? '' : ' (roll estimated)'
-    }. The ${pinWord} is ${t} m.`,
+    }. The ${pinWord} is ${say(targetM)}.`,
   )
 
   const trouble = (s: SimResult) => s.pPenalty + s.pBunker + s.pTrouble

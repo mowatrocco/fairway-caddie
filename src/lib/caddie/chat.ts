@@ -6,6 +6,7 @@ import { HARD_SWING, OPPOSITE, PLAIN_LIE, SLOPE_LABEL, SURFACE_LABEL, type Lie, 
 import { STRATEGY_LABEL } from './scoring'
 import { bearingDeg } from '../geo/geodesic'
 import { windFromTaps, windOnShot, WIND_STRENGTH_LABEL, type WindDir, type WindSetting, type WindStrength } from './wind'
+import { answerGolf, type GolfContext, type GolfIntent } from '../analytics/ask'
 import { carryNeeds, compareLayup, missCosts, tryClub } from './whatif'
 
 // The caddie chat. No AI: questions are recognised by their key words, and every
@@ -20,7 +21,7 @@ export type Intent =
   | { kind: 'layup' }
   | { kind: 'lie'; surface: Surface | null; slopes: Slope[] }
   | { kind: 'wind'; dirs: WindDir[]; strength: WindStrength | null }
-  | { kind: 'round' }
+  | GolfIntent
   | { kind: 'help' }
   | { kind: 'unknown' }
 
@@ -89,10 +90,17 @@ export function findClub(text: string, clubs: Club[]): Club | null {
 export function parseQuestion(text: string, clubs: Club[]): Intent {
   const t = normalise(text)
   const has = (re: RegExp) => re.test(t)
-  if (has(/how did i (go|play|do)|cost me|review|my round/)) return { kind: 'round' }
+  if (has(/(worst|hardest|toughest|best) holes?|which holes?.*(cost|hurt|kill)/)) return { kind: 'worst-holes' }
+  if (has(/how (did|am|have) i (go|play|do|been)|review|my (last )?round/)) return { kind: 'round' }
+  if (has(/cost(ing)? me|drop(ping|ped)? (my )?shots|(where|how) (did|do|am) i (los|drop)/)) return { kind: 'cost' }
+  if (has(/my average|do i average|my stats/)) return { kind: 'average' }
   if (has(/^\s*(help|what can you)|what can i ask/)) return { kind: 'help' }
   if (has(/lay ?up|go for (it|the green|the pin)|layup|go for/)) return { kind: 'layup' }
   if (has(/safe (miss|side)|bail ?out|where.*miss|miss where|best miss|where.*(bail|safe)/)) return { kind: 'safe-miss' }
+  if (has(/how (far|long)|what distance|(do|does) .*(carry|go)\s*$/) && !has(/water|pond|lake|creek|dam|bunker|sand trap|trouble|bush|trees/)) {
+    const club = findClub(text, clubs)
+    if (club) return { kind: 'club-distance', club }
+  }
   if (has(/carry|clear |get over|to fly/)) {
     const hazard = has(/water|pond|lake|creek|dam/) ? 'water' : has(/bunker|sand|trap/) ? 'bunker' : has(/trouble|bush|trees/) ? 'trouble' : 'any'
     return { kind: 'carry', hazard }
@@ -104,13 +112,13 @@ export function parseQuestion(text: string, clubs: Club[]): Intent {
     else if (has(/helping|behind|down ?wind|tail ?wind|with me|at my back/)) dirs.push('helping')
     if (has(/left to right|l to r|from the left/)) dirs.push('left-to-right')
     else if (has(/right to left|r to l|from the right/)) dirs.push('right-to-left')
-    const strength: WindStrength | null = has(/calm|no wind|still|dropped|gone/)
+    const strength: WindStrength | null = has(/calm|no wind|dropped|gone|died/)
       ? 'calm'
       : has(/light|slight|bit of|little/)
         ? 'light'
         : has(/strong|big|howling|heaps|really windy|pumping|blowing hard/)
           ? 'strong'
-          : has(/medium|moderate|decent|fair/)
+          : has(/medium|moderate|decent|\bfair\b/)
             ? 'medium'
             : null
     if (dirs.length > 0 || strength) return { kind: 'wind', dirs, strength }
@@ -147,6 +155,8 @@ export interface ChatContext {
   result: CaddieResult
   features: CourseFeature[]
   units: Units
+  /** Your rounds and logged shots, for questions about how you've been playing. */
+  golf: GolfContext
 }
 
 export interface ChatReply {
@@ -158,7 +168,7 @@ export interface ChatReply {
 }
 
 const HELP =
-  "I can tell you: what club, why not a club (\"why not 7 iron\"), a club swung hard (\"8 hard\"), the safe miss, what it takes to carry the water or a bunker, and whether to lay up or go for it. You can also tell me your lie, like \"light rough\" or \"ball above my feet\"."
+  "I can tell you: what club, why not a club (\"why not 7 iron\"), a club swung hard (\"8 hard\"), the safe miss, what it takes to carry the water or a bunker, and whether to lay up or go for it. You can also tell me your lie, like \"light rough\" or \"ball above my feet\". And ask how you went, what cost you shots, your worst holes, or how far a club goes."
 
 function shots(x: number): string {
   const a = Math.abs(x)
@@ -183,12 +193,30 @@ function describeResult(r: CaddieResult, d: (m: number) => string): string {
 /** Answer a question about this shot, using short club names ("7 Iron", not "Ping G25 7 Iron"). */
 export function answer(intent: Intent, ctx: ChatContext): ChatReply {
   const r = answerLong(intent, ctx)
-  let text = r.text
-  for (const c of [...ctx.input.clubs].sort((a, b) => b.name.length - a.name.length)) {
+  return { ...r, text: shortNames(r.text, ctx.input.clubs) }
+}
+
+/** Swap full club names for short ones. */
+function shortNames(text: string, clubs: Club[]): string {
+  for (const c of [...clubs].sort((a, b) => b.name.length - a.name.length)) {
     const short = shortName(c)
     if (short !== c.name) text = text.split(c.name).join(short)
   }
-  return { ...r, text }
+  return text
+}
+
+/** Answer away from the course (on the Stats tab), where only questions about your golf make sense. */
+export function answerOffCourse(intent: Intent, golf: GolfContext): string {
+  switch (intent.kind) {
+    case 'round':
+    case 'cost':
+    case 'worst-holes':
+    case 'average':
+    case 'club-distance':
+      return shortNames(answerGolf(intent, golf), golf.bag)
+    default:
+      return 'Here I can tell you how your last round went, what cost you shots, your worst holes, your averages, and how far a club goes. For club advice, ask on the Caddie tab when you\'re over the ball.'
+  }
 }
 
 function answerLong(intent: Intent, ctx: ChatContext): ChatReply {
@@ -203,9 +231,11 @@ function answerLong(intent: Intent, ctx: ChatContext): ChatReply {
       return { text: intent.kind === 'unknown' ? `I didn't catch that one. ${HELP}` : HELP }
 
     case 'round':
-      return {
-        text: "That comes once your rounds are being logged (the next stage). Then I'll be able to tell you where the shots went.",
-      }
+    case 'cost':
+    case 'worst-holes':
+    case 'average':
+    case 'club-distance':
+      return { text: answerGolf(intent, ctx.golf) }
 
     case 'what-club':
       return { text: describeResult(result, d) }

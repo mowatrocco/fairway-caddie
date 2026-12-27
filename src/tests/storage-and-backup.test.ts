@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { starterData } from '../data/starterBag'
 import { backupToJson, createBackup, readBackup } from '../lib/storage/backup'
 import { closeDb, loadAppData, saveAppData } from '../lib/storage/db'
+import { salvageAppData } from '../lib/storage/schema'
+import { reducer } from '../state/reducer'
 import { SCHEMA_VERSION } from '../types'
 
 describe('backup and restore', () => {
@@ -81,11 +83,41 @@ describe('on-phone storage', () => {
     if (loaded.status === 'ok') expect(loaded.data).toEqual(data)
   })
 
-  it('flags saved data that fails validation instead of using it', async () => {
+  it('clears one impossible club number and keeps everything else', async () => {
     const data = starterData()
     data.bag[0] = { ...data.bag[0], carryM: 9999 }
     await saveAppData(data)
     const loaded = await loadAppData()
-    expect(loaded.status).toBe('invalid')
+    expect(loaded.status).toBe('repaired')
+    if (loaded.status !== 'repaired') return
+    expect(loaded.data).toEqual({ ...data, bag: [{ ...data.bag[0], carryM: null }, ...data.bag.slice(1)] })
+    expect(loaded.lost).toEqual([`${data.bag[0].name}: carryM cleared`])
+  })
+
+  it('a mistyped handicap never costs you your rounds', async () => {
+    let data = reducer(starterData(), { type: 'startRound', id: 'r1', courseId: 'south-head', teeId: 'white', at: '2026-12-20T00:00:00Z' })
+    data = { ...data, profile: { ...data.profile, handicap: 144 } }
+    await saveAppData(data)
+    const loaded = await loadAppData()
+    expect(loaded.status === 'repaired' && loaded.data).toEqual({ ...data, profile: { ...data.profile, handicap: null } })
+  })
+
+  it('drops only the damaged shot, feature or round', () => {
+    let data = reducer(starterData(), { type: 'startRound', id: 'r1', courseId: 'south-head', teeId: 'white', at: '2026-12-20T00:00:00Z' })
+    data = reducer(data, { type: 'startRound', id: 'r2', courseId: 'south-head', teeId: 'white', at: '2026-12-21T00:00:00Z' })
+    const raw = JSON.parse(JSON.stringify(data))
+    raw.rounds[0].holes = []
+    raw.rounds[1].shots = [{ id: 'bad' }]
+    raw.courseMaps[0].features = [{ kind: 'nonsense' }]
+    const s = salvageAppData(raw)!
+    expect(s.data.rounds.map((r) => r.id)).toEqual(['r2'])
+    expect(s.data.courseMaps[0].features).toEqual([])
+    expect(s.lost).toEqual(['1 mapped feature', '1 logged shot', '1 round'])
+  })
+
+  it('gives up only on data that is not ours at all', async () => {
+    expect(salvageAppData({ hello: 'world' })).toBeNull()
+    await saveAppData({ hello: 'world' } as never)
+    expect((await loadAppData()).status).toBe('invalid')
   })
 })

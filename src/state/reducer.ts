@@ -3,7 +3,7 @@ import type { CourseFeature } from '../types/courseMap'
 import { confirmRough } from '../lib/calculations/clubs'
 import type { HoleScore, Shot, ShotResult, ShotSpot } from '../types/round'
 import { emptyHoles } from '../lib/rounds/score'
-import { addShot, editShot, markFinish, removeShot } from '../lib/rounds/shots'
+import { addShot, editShot, markFinish, placeShot, removeShot } from '../lib/rounds/shots'
 
 export type Action =
   | { type: 'replace'; data: AppData }
@@ -21,6 +21,7 @@ export type Action =
   | { type: 'reopenRound'; roundId: string; at: string }
   | { type: 'deleteRound'; roundId: string }
   | { type: 'logShot'; roundId: string; shot: Shot }
+  | { type: 'placeShot'; roundId: string; shotId: string; spot: ShotSpot }
   | { type: 'deleteShot'; roundId: string; shotId: string }
   | { type: 'markShotFinish'; roundId: string; shotId: string; spot: ShotSpot | null }
   | { type: 'editShot'; roundId: string; shotId: string; clubId?: string; result?: ShotResult }
@@ -83,6 +84,8 @@ export function reducer(state: AppData, action: Action): AppData {
       return { ...state, rounds: state.rounds.filter((r) => r.id !== action.roundId) }
     case 'logShot':
       return withShots(state, action.roundId, (shots) => addShot(shots, action.shot))
+    case 'placeShot':
+      return withShots(state, action.roundId, (shots) => placeShot(shots, action.shotId, action.spot))
     case 'deleteShot':
       return withShots(state, action.roundId, (shots) => removeShot(shots, action.shotId))
     case 'markShotFinish':

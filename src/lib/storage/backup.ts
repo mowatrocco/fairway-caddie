@@ -17,7 +17,8 @@ export function backupToJson(backup: BackupFile): string {
 }
 
 export function backupFileName(now: Date = new Date()): string {
-  const d = now.toISOString().slice(0, 10)
+  // The date where you are, not UTC (in NZ those differ until lunchtime).
+  const d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   return `fairway-caddie-backup-${d}.json`
 }
 
@@ -54,6 +55,6 @@ export function readBackup(text: string): RestoreResult {
 
   const data = parsed.data as AppData
   const mapped = data.courseMaps.reduce((n, m) => n + m.features.length, 0)
-  const summary = `${data.bag.length} clubs${data.profile.name ? ` for ${data.profile.name}` : ''}, ${mapped} mapped course feature${mapped === 1 ? '' : 's'}`
+  const summary = `${data.bag.length} clubs${data.profile.name ? ` for ${data.profile.name}` : ''}, ${mapped} mapped course feature${mapped === 1 ? '' : 's'}${data.rounds.length ? `, ${data.rounds.length} round${data.rounds.length === 1 ? '' : 's'}` : ''}`
   return { ok: true, data, exportedAt: envelope.data.exportedAt, summary }
 }

@@ -5,6 +5,8 @@ import { answer, parseQuestion, shortName } from '../../lib/caddie/chat'
 import type { CaddieInput, CaddieResult } from '../../lib/caddie/engine'
 import type { Lie } from '../../lib/caddie/lie'
 import type { WindDir, WindStrength } from '../../lib/caddie/wind'
+import type { Round } from '../../types/round'
+import { teeOf } from '../../data/courses/southHead'
 import { distanceBasis } from '../../lib/calculations/clubs'
 import { distanceM, type LngLat } from '../../lib/geo/geodesic'
 
@@ -23,6 +25,7 @@ interface Props {
   input: CaddieInput
   result: CaddieResult
   features: CourseFeature[]
+  rounds: Round[]
   units: Units
   hole: number
   position: LngLat | null
@@ -40,7 +43,7 @@ function neighbours(clubs: Club[], id: string, fromTee: boolean): Club[] {
 }
 
 /** Ask the caddie about this shot: typed, or one tap. Works with no signal. */
-export function CaddieChat({ input, result, features, units, hole, position, onSetLie, onSetWind }: Props) {
+export function CaddieChat({ input, result, features, rounds, units, hole, position, onSetLie, onSetWind }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
   const [text, setText] = useState('')
   const nextId = useRef(1)
@@ -53,7 +56,7 @@ export function CaddieChat({ input, result, features, units, hole, position, onS
     setText('')
     // Let "Working it out…" show before the sums run (lay-up plans take a moment).
     setTimeout(() => {
-      const reply = answer(parseQuestion(question, input.clubs), { input, result, features, units })
+      const reply = answer(parseQuestion(question, input.clubs), { input, result, features, units, golf: { rounds, bag: input.clubs, features, units, teeOf } })
       setMessages((m) => m.map((x) => (x.id === id ? { ...x, a: reply.text } : x)))
       if (reply.lie) onSetLie?.(reply.lie)
       if (reply.wind) onSetWind?.(reply.wind)

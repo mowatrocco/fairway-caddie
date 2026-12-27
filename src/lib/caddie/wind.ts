@@ -130,7 +130,7 @@ export function describeWind(w: ShotWind): string {
 }
 
 /** One plain line for the reasons. */
-export function windNote(w: ShotWind | null, carryM: number): string | null {
+export function windNote(w: ShotWind | null, carryM: number, say: (m: number) => string = (m) => `${Math.round(m)} m`): string | null {
   if (!w || w.kmh === 0) return null
   const parts: string[] = []
   const headKmh = w.head * w.kmh
@@ -139,7 +139,7 @@ export function windNote(w: ShotWind | null, carryM: number): string | null {
     parts.push(headKmh > 0 ? `about ${pctChange}% less carry` : `about ${pctChange}% more carry and more run`)
   }
   const drift = Math.abs(carryM * DRIFT_PER_KMH * w.cross * w.kmh)
-  if (drift >= 2) parts.push(`about ${Math.round(drift)} m of drift ${w.cross > 0 ? 'right' : 'left'}, allowed for in the aim`)
+  if (drift >= 2) parts.push(`about ${say(drift)} of drift ${w.cross > 0 ? 'right' : 'left'}, allowed for in the aim`)
   if (parts.length === 0) return null
   return `Wind (${describeWind(w)}): ${parts.join(', ')}. Rule of thumb, not measured.`
 }

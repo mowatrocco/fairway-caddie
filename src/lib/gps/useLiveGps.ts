@@ -15,7 +15,12 @@ export function useLiveGps(enabled: boolean) {
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    const onVis = () => setVisible(document.visibilityState === 'visible')
+    const onVis = () => {
+      // Clocks stop while the phone is locked: catch up now, so the reading from your
+      // last shot isn't shown as fresh when you unlock at your ball.
+      setNow(Date.now())
+      setVisible(document.visibilityState === 'visible')
+    }
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [])

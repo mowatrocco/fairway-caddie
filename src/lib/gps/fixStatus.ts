@@ -43,13 +43,13 @@ export function fixIsUsable(s: FixStatus): boolean {
  */
 export function suggestHole(features: CourseFeature[], fix: LiveFix | null, currentHole: number, withinM = 30): number | null {
   if (!fix || fix.accuracyM > 15) return null
-  let best: { hole: number; d: number } | null = null
+  let best: { holes: number[]; d: number } | null = null
   for (const f of features) {
     if (f.kind !== 'tee') continue
     const p = pointOf(f)
     if (!p) continue
     const d = distanceM(fix.point, p)
-    if (d <= withinM && (!best || d < best.d)) best = { hole: f.holes[0], d }
+    if (d <= withinM && (!best || d < best.d)) best = { holes: f.holes, d }
   }
-  return best && best.hole !== currentHole ? best.hole : null
+  return best && !best.holes.includes(currentHole) ? best.holes[0] : null
 }
